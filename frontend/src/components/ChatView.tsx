@@ -20,7 +20,6 @@ import {
   Loader2,
   RefreshCw,
   Paperclip,
-  Image as ImageIcon,
   FileText,
   Zap,
   Slash,
@@ -240,6 +239,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   // Slash command palette state
   const [slashManualOpen, setSlashManualOpen] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
 
   // Interactive ACP permission approval state
@@ -250,8 +250,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerAreaRef = useRef<HTMLDivElement | null>(null);
+  const slashPopoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -390,7 +390,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return null;
   }, [input]);
 
-  const slashOpen = slashManualOpen || slashQuery !== null;
+  const slashOpen = slashManualOpen || (slashQuery !== null && !slashDismissed);
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (slashPopoverRef.current && !slashPopoverRef.current.contains(target)) {
+        setSlashManualOpen(false);
+        setSlashDismissed(true);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSlashManualOpen(false);
+        setSlashDismissed(true);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [slashOpen]);
 
   const filteredCommands = useMemo(() => {
     const q = slashQuery ?? '/';
@@ -407,6 +432,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const applySlashCommand = (cmd: string) => {
     setInput(`${cmd} `);
     setSlashManualOpen(false);
+    setSlashDismissed(false);
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
@@ -729,17 +755,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
         <div className="mx-auto max-w-4xl space-y-4 sm:space-y-5">
           {messages.length === 0 && !draftMsg ? (
             <div className="flex flex-col items-center justify-center py-10 text-center sm:py-16">
-              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 ring-1 ring-indigo-200 dark:bg-gradient-to-br dark:from-indigo-500/20 dark:to-violet-600/20 dark:ring-indigo-500/30">
-                <Sparkles className="h-7 w-7 text-indigo-600 dark:text-indigo-400" />
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
+                <img
+                  src="./icon.png"
+                  alt="Antigravity"
+                  className="h-full w-full object-contain"
+                />
               </div>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
                 开始与 Antigravity 对话
               </h2>
-              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                当前工作区：<span className="break-all font-mono text-slate-700 dark:text-slate-300">{workspace}</span>
-                <br />
-                支持粘贴/上传图片与文件，输入 <span className="font-mono text-indigo-600 dark:text-indigo-400">/</span> 可快速选择 CLI 命令。
-              </p>
 
               <div className="mt-6 grid w-full max-w-xl grid-cols-1 gap-2 sm:grid-cols-2">
                 {[
@@ -1020,18 +1045,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             </button>
           </div>
 
-          {/* Hidden file inputs */}
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) handleUploadFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
+          {/* Hidden file input (supports images, logs, docs, code, etc.) */}
           <input
             ref={fileInputRef}
             type="file"
@@ -1053,12 +1067,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
           >
             {/* Floating Slash Command Picker */}
             {slashOpen && filteredCommands.length > 0 && (
-              <div className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div
+                ref={slashPopoverRef}
+                className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+              >
                 <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-slate-400">
                   <span>快捷 CLI 命令（方向键选择，Enter 填入）</span>
                   <button
                     type="button"
-                    onClick={() => setSlashManualOpen(false)}
+                    onClick={() => {
+                      setSlashManualOpen(false);
+                      setSlashDismissed(true);
+                    }}
                     className="rounded p-0.5 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1091,27 +1111,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             )}
 
-            {/* Unified [+] Menu Popover (Image / File / Command) */}
+            {/* Unified [+] Menu Popover (File Upload / Slash Command) */}
             {openMenu === 'plus' && (
               <div className="absolute bottom-full left-0 z-30 mb-2 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    imageInputRef.current?.click();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
-                >
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
-                    <ImageIcon className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-800 dark:text-slate-100">上传图片</div>
-                    <div className="truncate text-[11px] text-slate-400">支持粘贴截图或拖拽</div>
-                  </div>
-                </button>
-
                 <button
                   type="button"
                   disabled={streaming}
@@ -1126,7 +1128,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   </span>
                   <div className="min-w-0">
                     <div className="font-medium text-slate-800 dark:text-slate-100">上传文件</div>
-                    <div className="truncate text-[11px] text-slate-400">日志、文档、代码 (≤20MB)</div>
+                    <div className="truncate text-[11px] text-slate-400">图片、日志、文档、代码 (≤20MB)</div>
                   </div>
                 </button>
 
@@ -1137,6 +1139,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   disabled={streaming}
                   onClick={() => {
                     setOpenMenu(null);
+                    setSlashDismissed(false);
                     setSlashManualOpen(true);
                     requestAnimationFrame(() => textareaRef.current?.focus());
                   }}
@@ -1371,7 +1374,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
               ref={textareaRef}
               rows={2}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setSlashDismissed(false);
+              }}
               onPaste={handlePaste}
               onKeyDown={(e) => {
                 if (slashOpen && filteredCommands.length > 0) {
@@ -1393,6 +1399,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     setSlashManualOpen(false);
+                    setSlashDismissed(true);
                     return;
                   }
                 }
@@ -1416,8 +1423,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     setSlashManualOpen(false);
                     setOpenMenu((prev) => (prev === 'plus' ? null : 'plus'));
                   }}
-                  title="添加图片、文件或快捷命令"
-                  aria-label="添加图片、文件或快捷命令"
+                  title="上传文件或快捷命令"
+                  aria-label="上传文件或快捷命令"
                   className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
                     openMenu === 'plus'
                       ? 'border-indigo-400 bg-indigo-50 text-indigo-600 dark:border-indigo-500/60 dark:bg-indigo-500/15 dark:text-indigo-300'
