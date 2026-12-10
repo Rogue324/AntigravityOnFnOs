@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  Send,
+  ArrowUp,
   Square,
   FolderOpen,
   Plus,
@@ -14,13 +14,11 @@ import {
   ChevronRight,
   Sparkles,
   AlertTriangle,
-  Cpu,
   Shield,
+  Check,
   CheckCircle2,
   Loader2,
-  Gauge,
   RefreshCw,
-  SlidersHorizontal,
   Paperclip,
   Image as ImageIcon,
   FileText,
@@ -70,6 +68,49 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   { cmd: '/diff', desc: '查看当前工作区代码变更', category: 'tools' },
   { cmd: '/codesearch', desc: '在工作区中快速检索代码', category: 'tools' },
   { cmd: '/permissions', desc: '查看当前权限与工具执行策略', category: 'tools' },
+];
+
+const EFFORT_OPTIONS: { value: string; label: string; shortLabel: string }[] = [
+  { value: '', label: '默认', shortLabel: '默认' },
+  { value: 'low', label: '低 (low)', shortLabel: '低' },
+  { value: 'medium', label: '中 (medium)', shortLabel: '中' },
+  { value: 'high', label: '高 (high)', shortLabel: '高' },
+  { value: 'xhigh', label: '极高 (xhigh)', shortLabel: '极高' },
+  { value: 'max', label: '最大 (max)', shortLabel: '最大' },
+];
+
+const PERMISSION_OPTIONS: {
+  value: string;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  danger?: boolean;
+}[] = [
+  {
+    value: 'default',
+    label: '标准模式 (default)',
+    shortLabel: '标准',
+    desc: '执行敏感操作前询问确认',
+  },
+  {
+    value: 'accept-edits',
+    label: '自动接受编辑 (accept-edits)',
+    shortLabel: '自动编辑',
+    desc: '自动批准文件修改，命令仍需确认',
+  },
+  {
+    value: 'plan',
+    label: '仅规划 (plan)',
+    shortLabel: '仅规划',
+    desc: '只读分析与方案规划，不改文件',
+  },
+  {
+    value: 'bypass',
+    label: '跳过权限确认 (危险)',
+    shortLabel: '跳过确认',
+    desc: '自动执行所有编辑与终端命令',
+    danger: true,
+  },
 ];
 
 function formatFileSize(bytes: number): string {
@@ -189,7 +230,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [streaming, setStreaming] = useState(false);
   const [draftMsg, setDraftMsg] = useState<ChatMessage | null>(null);
   const [pickerMode, setPickerMode] = useState<'workspace' | 'extra' | null>(null);
-  const [mobileConfigOpen, setMobileConfigOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'plus' | 'model' | 'perm' | null>(null);
 
   // Attachments state
   const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
@@ -210,6 +251,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const composerAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (composerAreaRef.current && !composerAreaRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenu]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -227,6 +291,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setUploadError(null);
     setPendingPerms([]);
     setSubmittingPermId(null);
+    setOpenMenu(null);
   }, [session?.id]);
 
   const handlePermissionDecision = async (
@@ -423,6 +488,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
     setInput('');
     setSlashManualOpen(false);
+    setOpenMenu(null);
     if (overridePrompt === undefined) {
       setPendingAttachments([]);
       setUploadError(null);
@@ -537,206 +603,95 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const messages = session?.messages || [];
 
+  const currentModelLabel = useMemo(() => {
+    if (!model) return '默认模型';
+    const found = models.find((m) => m.id === model);
+    return found ? found.label : model;
+  }, [model, models]);
+
+  const currentEffortMeta = useMemo(
+    () => EFFORT_OPTIONS.find((opt) => opt.value === effort) || EFFORT_OPTIONS[0],
+    [effort]
+  );
+
+  const visiblePermissionOptions = useMemo(
+    () =>
+      PERMISSION_OPTIONS.filter(
+        (opt) => !opt.danger || settings?.allow_dangerous_skip || permMode === 'bypass'
+      ),
+    [settings?.allow_dangerous_skip, permMode]
+  );
+
+  const currentPermMeta = useMemo(
+    () => PERMISSION_OPTIONS.find((opt) => opt.value === permMode) || PERMISSION_OPTIONS[0],
+    [permMode]
+  );
+
   return (
     <div className="flex h-full flex-col bg-slate-50 dark:bg-slate-950">
-      {/* Clean 2-row top toolbar */}
-      <header className="shrink-0 border-b border-slate-200 bg-white/95 px-3 py-2 backdrop-blur sm:px-4 dark:border-slate-800/90 dark:bg-slate-900/80">
-        {/* Row 1: Workspace path + Extra dirs + Actions (always single aligned row) */}
-        <div className="flex items-center gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <button
-              onClick={() => setPickerMode('workspace')}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 transition hover:border-indigo-500/60 dark:border-slate-700/80 dark:bg-slate-950 dark:text-slate-200"
-              title={`切换工作区目录 (cwd): ${workspace}`}
-            >
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-              <span className="max-w-[160px] truncate font-mono sm:max-w-[260px]">
-                {workspace}
-              </span>
-            </button>
-
-            {extraDirs.map((dir) => (
-              <span
-                key={dir}
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-1 font-mono text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
-                title={dir}
-              >
-                <span className="max-w-[110px] truncate">+ {dir}</span>
-                <button
-                  onClick={() =>
-                    updateMeta({ extra_dirs: extraDirs.filter((d) => d !== dir) })
-                  }
-                  className="text-slate-400 hover:text-rose-500"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-
-            <button
-              onClick={() => setPickerMode('extra')}
-              className="flex shrink-0 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2 py-1.5 text-[11px] text-slate-500 transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-700 dark:text-slate-400 dark:hover:border-slate-500 dark:hover:text-slate-200"
-              title="添加附加上下文目录 (--add-dir)"
-            >
-              <Plus className="h-3 w-3" />
-              <span className="hidden sm:inline">附加目录</span>
-            </button>
+      {/* Slim single-row top status bar */}
+      <header className="shrink-0 border-b border-slate-200/80 bg-white/90 px-3 py-2 backdrop-blur sm:px-4 dark:border-slate-800/80 dark:bg-slate-900/80">
+        <div className="flex items-center justify-between gap-2">
+          {/* Session title (desktop only; mobile already displays title in App top bar) */}
+          <div className="hidden min-w-0 items-center gap-2 lg:flex">
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+              {session?.title || '新对话'}
+            </span>
           </div>
 
-          {/* Right actions */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Right actions: connection status & open in terminal */}
+          <div className="flex w-full items-center justify-between gap-2 lg:w-auto lg:justify-end">
             <button
-              onClick={() => setMobileConfigOpen((v) => !v)}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition lg:hidden ${
-                mobileConfigOpen
-                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-300'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+              type="button"
+              onClick={onGoToSettings}
+              title="点击前往设置调整长连接空闲超时时间"
+              className={`flex min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
+                idleMinutes > 0 && isWarm
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
+                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
-              title="展开/收起模型与运行参数"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>参数</span>
+              <Zap
+                className={`h-3 w-3 shrink-0 ${
+                  idleMinutes > 0 && isWarm
+                    ? 'text-emerald-500 dark:text-emerald-400'
+                    : 'text-slate-400'
+                }`}
+              />
+              {idleMinutes > 0 ? (
+                isWarm ? (
+                  <>
+                    <span className="hidden truncate sm:inline">
+                      长连接就绪 · {idleMinutes}m 空闲释放
+                    </span>
+                    <span className="truncate sm:hidden">长连接就绪 · {idleMinutes}m</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="hidden truncate sm:inline">
+                      长连接按需启动 · {idleMinutes}m 超时
+                    </span>
+                    <span className="truncate sm:hidden">长连接 · {idleMinutes}m</span>
+                  </>
+                )
+              ) : (
+                <span className="truncate">单次执行模式</span>
+              )}
             </button>
 
             <button
+              type="button"
               onClick={() => onOpenInTerminal(workspace, session?.conversation_id)}
-              className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100 sm:px-3 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
               title="在内置终端中继续当前工作区或会话"
             >
-              <Terminal className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">终端继续</span>
+              <Terminal className="h-3.5 w-3.5 shrink-0" />
+              <span>终端继续</span>
             </button>
           </div>
-        </div>
-
-        {/* Row 2: Model, Effort, Permission Mode & Persistent Connection Indicator */}
-        <div
-          className={`${
-            mobileConfigOpen ? 'mt-2 grid grid-cols-1 gap-2 border-t border-slate-100 pt-2 sm:grid-cols-3 dark:border-slate-800/80' : 'hidden'
-          } lg:mt-2 lg:flex lg:flex-wrap lg:items-center lg:gap-2 lg:border-t lg:border-slate-100 lg:pt-2 dark:lg:border-slate-800/80`}
-        >
-          {/* Model selector */}
-          <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-800 dark:bg-slate-950">
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            {models.length > 0 ? (
-              <select
-                value={model}
-                onChange={(e) => updateMeta({ model: e.target.value })}
-                title="选择模型"
-                className="min-w-0 flex-1 bg-transparent text-xs text-slate-700 focus:outline-none lg:max-w-[200px] dark:text-slate-200"
-              >
-                <option value="" className="bg-white dark:bg-slate-900">
-                  默认模型 (CLI 自动)
-                </option>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id} className="bg-white dark:bg-slate-900">
-                    {m.label}
-                  </option>
-                ))}
-                {model && !models.some((m) => m.id === model) && (
-                  <option value={model} className="bg-white dark:bg-slate-900">
-                    {model}
-                  </option>
-                )}
-              </select>
-            ) : (
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => updateMeta({ model: e.target.value })}
-                placeholder="默认模型"
-                className="min-w-0 flex-1 bg-transparent text-xs text-slate-700 placeholder-slate-400 focus:outline-none lg:w-32 dark:text-slate-200 dark:placeholder-slate-500"
-              />
-            )}
-            <button
-              onClick={onRefreshModels}
-              title="刷新可用模型列表 (agy models)"
-              className="shrink-0 rounded p-0.5 text-slate-400 hover:text-indigo-500"
-            >
-              <RefreshCw className="h-3 w-3" />
-            </button>
-          </div>
-
-          {/* Reasoning Effort selector */}
-          <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-800 dark:bg-slate-950">
-            <Gauge className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            <select
-              value={effort}
-              onChange={(e) => updateMeta({ effort: e.target.value })}
-              title="思考强度 (--effort)"
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-700 focus:outline-none dark:text-slate-200"
-            >
-              <option value="" className="bg-white dark:bg-slate-900">
-                思考: 默认
-              </option>
-              <option value="low" className="bg-white dark:bg-slate-900">
-                思考: 低 (low)
-              </option>
-              <option value="medium" className="bg-white dark:bg-slate-900">
-                思考: 中 (medium)
-              </option>
-              <option value="high" className="bg-white dark:bg-slate-900">
-                思考: 高 (high)
-              </option>
-              <option value="xhigh" className="bg-white dark:bg-slate-900">
-                思考: 极高 (xhigh)
-              </option>
-              <option value="max" className="bg-white dark:bg-slate-900">
-                思考: 最大 (max)
-              </option>
-            </select>
-          </div>
-
-          {/* Permission Mode */}
-          <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-800 dark:bg-slate-950">
-            <Shield className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            <select
-              value={permMode}
-              onChange={(e) => updateMeta({ permission_mode: e.target.value })}
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-700 focus:outline-none dark:text-slate-200"
-            >
-              <option value="default" className="bg-white dark:bg-slate-900">
-                标准模式 (default)
-              </option>
-              <option value="accept-edits" className="bg-white dark:bg-slate-900">
-                自动接受编辑 (accept-edits)
-              </option>
-              <option value="plan" className="bg-white dark:bg-slate-900">
-                仅规划 (plan)
-              </option>
-              {settings?.allow_dangerous_skip && (
-                <option value="bypass" className="bg-white dark:bg-slate-900">
-                  跳过权限确认 (危险)
-                </option>
-              )}
-            </select>
-          </div>
-
-          {/* Persistent connection status pill */}
-          <button
-            onClick={onGoToSettings}
-            title="点击前往设置调整长连接空闲超时时间"
-            className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition sm:col-span-3 lg:ml-auto lg:justify-start ${
-              idleMinutes > 0 && isWarm
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300'
-                : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
-            }`}
-          >
-            <Zap
-              className={`h-3 w-3 shrink-0 ${
-                idleMinutes > 0 && isWarm ? 'text-emerald-500 dark:text-emerald-400' : 'text-slate-400'
-              }`}
-            />
-            {idleMinutes > 0 ? (
-              isWarm ? (
-                <span>长连接就绪 · {idleMinutes}m 空闲释放</span>
-              ) : (
-                <span>长连接按需启动 · {idleMinutes}m 超时</span>
-              )
-            ) : (
-              <span>单次执行模式</span>
-            )}
-          </button>
         </div>
       </header>
 
@@ -1001,9 +956,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
       )}
 
-      {/* Input composer with Slash Command popover + File/Image upload */}
-      <div className="shrink-0 border-t border-slate-200 bg-white/95 p-2.5 sm:p-4 dark:border-slate-800/90 dark:bg-slate-900/80">
+      {/* Input composer with floating path pills, unified '+' menu, model/effort & permission popovers */}
+      <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/90 px-2.5 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-4 sm:pt-2.5 sm:pb-4 dark:border-slate-800/80 dark:bg-slate-950/90">
         <div
+          ref={composerAreaRef}
           className="relative mx-auto max-w-4xl"
           onDragOver={(e) => {
             e.preventDefault();
@@ -1012,43 +968,57 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
         >
-          {/* Floating Slash Command Picker */}
-          {slashOpen && filteredCommands.length > 0 && (
-            <div className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-              <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-slate-400">
-                <span>快捷 CLI 命令（方向键选择，Enter 填入）</span>
+          {/* Floating Workspace & Extra Dirs Pill Row (above composer) */}
+          <div className="mb-2 flex items-center gap-1.5 overflow-x-auto px-0.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setPickerMode('workspace');
+              }}
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 shadow-2xs transition hover:border-indigo-400/70 sm:px-3 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500/60"
+              title={`切换工作区目录 (cwd): ${workspace}`}
+            >
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+              <span className="max-w-[175px] truncate font-mono sm:max-w-[280px]">
+                {workspace}
+              </span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+            </button>
+
+            {extraDirs.map((dir) => (
+              <span
+                key={dir}
+                className="flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700 shadow-2xs dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                title={dir}
+              >
+                <span className="max-w-[120px] truncate sm:max-w-[160px]">+ {dir}</span>
                 <button
-                  onClick={() => setSlashManualOpen(false)}
-                  className="rounded p-0.5 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                  type="button"
+                  onClick={() =>
+                    updateMeta({ extra_dirs: extraDirs.filter((d) => d !== dir) })
+                  }
+                  className="rounded-full p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-rose-500 dark:hover:bg-slate-800"
+                  title="移除附加目录"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3 w-3" />
                 </button>
-              </div>
-              <div className="space-y-0.5">
-                {filteredCommands.map((item, idx) => (
-                  <button
-                    key={item.cmd}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applySlashCommand(item.cmd);
-                    }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
-                      idx === slashIndex
-                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/70'
-                    }`}
-                  >
-                    <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                      {item.cmd}
-                    </span>
-                    <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                      {item.desc}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+              </span>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setPickerMode('extra');
+              }}
+              className="flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-500 shadow-2xs transition hover:border-indigo-400/70 hover:text-indigo-600 sm:px-3 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:text-slate-200"
+              title="添加附加上下文目录 (--add-dir)"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>附加目录</span>
+            </button>
+          </div>
 
           {/* Hidden file inputs */}
           <input
@@ -1073,13 +1043,264 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }}
           />
 
+          {/* Main Composer Card (anchor for mobile-safe popovers) */}
           <div
-            className={`rounded-2xl border bg-white p-2 shadow-xs transition dark:bg-slate-950 ${
+            className={`relative rounded-2xl border bg-white p-2.5 shadow-sm transition sm:p-3 dark:bg-slate-900 ${
               dragOver
                 ? 'border-indigo-500 ring-2 ring-indigo-500/20'
-                : 'border-slate-300 focus-within:border-indigo-500 dark:border-slate-700/80'
+                : 'border-slate-200 focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/10 dark:border-slate-700/80 dark:focus-within:border-indigo-500/70'
             }`}
           >
+            {/* Floating Slash Command Picker */}
+            {slashOpen && filteredCommands.length > 0 && (
+              <div className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                  <span>快捷 CLI 命令（方向键选择，Enter 填入）</span>
+                  <button
+                    type="button"
+                    onClick={() => setSlashManualOpen(false)}
+                    className="rounded p-0.5 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="space-y-0.5">
+                  {filteredCommands.map((item, idx) => (
+                    <button
+                      type="button"
+                      key={item.cmd}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySlashCommand(item.cmd);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                        idx === slashIndex
+                          ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                        {item.cmd}
+                      </span>
+                      <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Unified [+] Menu Popover (Image / File / Command) */}
+            {openMenu === 'plus' && (
+              <div className="absolute bottom-full left-0 z-30 mb-2 w-56 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    imageInputRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+                    <ImageIcon className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-800 dark:text-slate-100">上传图片</div>
+                    <div className="truncate text-[11px] text-slate-400">支持粘贴截图或拖拽</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    fileInputRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+                    <Paperclip className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-800 dark:text-slate-100">上传文件</div>
+                    <div className="truncate text-[11px] text-slate-400">日志、文档、代码 (≤20MB)</div>
+                  </div>
+                </button>
+
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setSlashManualOpen(true);
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+                    <Slash className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-800 dark:text-slate-100">快捷命令</div>
+                    <div className="truncate text-[11px] text-slate-400">选择 Antigravity CLI 命令</div>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {/* Combined Model & Thinking Effort Popover (full-width on mobile, w-80 on sm+) */}
+            {openMenu === 'model' && (
+              <div className="absolute right-0 bottom-full left-0 z-30 mb-2 space-y-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl sm:right-auto sm:w-80 dark:border-slate-700 dark:bg-slate-900">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-slate-400">模型选择</span>
+                    <button
+                      type="button"
+                      onClick={onRefreshModels}
+                      title="刷新可用模型列表 (agy models)"
+                      className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-500/15"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>刷新</span>
+                    </button>
+                  </div>
+
+                  {models.length > 0 ? (
+                    <div className="max-h-44 space-y-0.5 overflow-y-auto pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() => updateMeta({ model: '' })}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                          !model
+                            ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="truncate">默认模型 (CLI 自动)</span>
+                        {!model && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+
+                      {models.map((m) => {
+                        const active = model === m.id;
+                        return (
+                          <button
+                            type="button"
+                            key={m.id}
+                            onClick={() => updateMeta({ model: m.id })}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition ${
+                              active
+                                ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                                : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="truncate">{m.label}</span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+
+                      {model && !models.some((m) => m.id === model) && (
+                        <button
+                          type="button"
+                          onClick={() => updateMeta({ model })}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl bg-indigo-50 px-2.5 py-1.5 text-left text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        >
+                          <span className="truncate">{model}</span>
+                          <Check className="h-3.5 w-3.5 shrink-0" />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={model}
+                      onChange={(e) => updateMeta({ model: e.target.value })}
+                      placeholder="输入模型 ID（留空使用默认模型）"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500"
+                    />
+                  )}
+                </div>
+
+                <div className="border-t border-slate-100 dark:border-slate-800" />
+
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium text-slate-400">
+                    思考强度 (--effort)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {EFFORT_OPTIONS.map((opt) => {
+                      const active = effort === opt.value;
+                      return (
+                        <button
+                          type="button"
+                          key={opt.value || 'default'}
+                          onClick={() => updateMeta({ effort: opt.value })}
+                          className={`rounded-xl border px-2 py-1.5 text-xs transition ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-500/15 dark:text-indigo-300'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Permission Mode Popover (full-width on mobile, right-aligned w-64 on sm+) */}
+            {openMenu === 'perm' && (
+              <div className="absolute right-0 bottom-full left-0 z-30 mb-2 space-y-0.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl sm:left-auto sm:w-64 dark:border-slate-700 dark:bg-slate-900">
+                {visiblePermissionOptions.map((opt) => {
+                  const active = permMode === opt.value;
+                  return (
+                    <React.Fragment key={opt.value}>
+                      {opt.danger && (
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateMeta({ permission_mode: opt.value });
+                          setOpenMenu(null);
+                        }}
+                        className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                          active
+                            ? opt.danger
+                              ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                              : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
+                            : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`font-medium ${
+                              opt.danger
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : active
+                                  ? 'text-indigo-700 dark:text-indigo-300'
+                                  : 'text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">{opt.desc}</div>
+                        </div>
+                        {active && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Pending attachments preview strip */}
             {(pendingAttachments.length > 0 || uploadingCount > 0 || uploadError) && (
               <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
@@ -1096,6 +1317,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         className="h-full w-full object-cover"
                       />
                       <button
+                        type="button"
                         onClick={() => handleRemoveAttachment(att.id)}
                         className="absolute top-0.5 right-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-rose-600"
                         title="移除图片"
@@ -1114,6 +1336,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         {formatFileSize(att.size)}
                       </span>
                       <button
+                        type="button"
                         onClick={() => handleRemoveAttachment(att.id)}
                         className="text-slate-400 hover:text-rose-500"
                         title="移除文件"
@@ -1135,7 +1358,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>{uploadError}</span>
-                    <button onClick={() => setUploadError(null)}>
+                    <button type="button" onClick={() => setUploadError(null)}>
                       <X className="h-3 w-3" />
                     </button>
                   </div>
@@ -1146,7 +1369,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             {/* Textarea */}
             <textarea
               ref={textareaRef}
-              rows={1}
+              rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onPaste={handlePaste}
@@ -1178,69 +1401,105 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   handleSend();
                 }
               }}
-              placeholder="输入指令或问题，输入 / 选择命令，支持粘贴或拖拽图片/文件..."
-              className="max-h-36 min-h-[40px] w-full resize-none bg-transparent px-2 py-1.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none sm:text-sm dark:text-white dark:placeholder-slate-500"
+              placeholder="描述任务或提出问题，输入 / 选择命令，支持粘贴或拖拽图片/文件..."
+              className="max-h-36 min-h-[44px] w-full resize-none bg-transparent px-1.5 py-1 text-base text-slate-900 placeholder-slate-400 focus:outline-none sm:text-sm dark:text-white dark:placeholder-slate-500"
             />
 
             {/* Bottom action bar inside composer */}
-            <div className="mt-1 flex items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-1">
+            <div className="mt-1.5 flex items-center justify-between gap-1.5 pt-1 sm:gap-2">
+              {/* Left: [+] + [Model · Effort pill] */}
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
-                  onClick={() => imageInputRef.current?.click()}
                   disabled={streaming}
-                  title="上传图片（也支持直接粘贴截图或拖拽）"
-                  className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <ImageIcon className="h-4 w-4" />
-                  <span className="hidden sm:inline">图片</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={streaming}
-                  title="上传文件（日志、文档、代码等，最大 20MB）"
-                  className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                >
-                  <Paperclip className="h-4 w-4" />
-                  <span className="hidden sm:inline">文件</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSlashManualOpen((v) => !v)}
-                  disabled={streaming}
-                  title="快捷选择 Antigravity CLI 命令 (/)"
-                  className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition disabled:opacity-40 ${
-                    slashOpen
-                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                  onClick={() => {
+                    setSlashManualOpen(false);
+                    setOpenMenu((prev) => (prev === 'plus' ? null : 'plus'));
+                  }}
+                  title="添加图片、文件或快捷命令"
+                  aria-label="添加图片、文件或快捷命令"
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
+                    openMenu === 'plus'
+                      ? 'border-indigo-400 bg-indigo-50 text-indigo-600 dark:border-indigo-500/60 dark:bg-indigo-500/15 dark:text-indigo-300'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-600 dark:border-slate-700/80 dark:bg-slate-950 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white'
                   }`}
                 >
-                  <Slash className="h-3.5 w-3.5" />
-                  <span>命令</span>
+                  <Plus
+                    className={`h-4 w-4 transition-transform duration-150 ${
+                      openMenu === 'plus' ? 'rotate-45' : ''
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlashManualOpen(false);
+                    setOpenMenu((prev) => (prev === 'model' ? null : 'model'));
+                  }}
+                  title={`模型: ${currentModelLabel} · 思考强度: ${currentEffortMeta.label}`}
+                  className={`flex h-8 min-w-0 max-w-full items-center gap-1 rounded-full border px-2.5 text-xs transition sm:gap-1.5 sm:px-3 ${
+                    openMenu === 'model'
+                      ? 'border-indigo-400 bg-indigo-50/70 text-indigo-700 dark:border-indigo-500/60 dark:bg-indigo-500/15 dark:text-indigo-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                  <span className="min-w-0 truncate font-medium">{currentModelLabel}</span>
+                  <span className="shrink-0 text-slate-400 dark:text-slate-500">
+                    {currentEffortMeta.shortLabel}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 </button>
               </div>
 
-              {streaming ? (
+              {/* Right: [Permission selector] + [Circular Send / Stop] */}
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <button
-                  onClick={handleStop}
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-medium text-white transition hover:bg-rose-500 sm:px-3.5"
+                  type="button"
+                  onClick={() => {
+                    setSlashManualOpen(false);
+                    setOpenMenu((prev) => (prev === 'perm' ? null : 'perm'));
+                  }}
+                  title={`权限模式: ${currentPermMeta.label}`}
+                  className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-xs transition sm:px-2.5 ${
+                    currentPermMeta.danger
+                      ? openMenu === 'perm'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                        : 'text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-500/10'
+                      : openMenu === 'perm'
+                        ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                  }`}
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>停止</span>
+                  <Shield className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-medium">{currentPermMeta.shortLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
                 </button>
-              ) : (
-                <button
-                  onClick={() => handleSend()}
-                  disabled={(!input.trim() && pendingAttachments.length === 0) || uploadingCount > 0}
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 sm:px-4"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>发送</span>
-                </button>
-              )}
+
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    title="停止生成"
+                    aria-label="停止生成"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white shadow-xs transition hover:bg-rose-500 active:scale-95"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSend()}
+                    disabled={(!input.trim() && pendingAttachments.length === 0) || uploadingCount > 0}
+                    title="发送"
+                    aria-label="发送"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white shadow-xs transition hover:bg-indigo-500 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
