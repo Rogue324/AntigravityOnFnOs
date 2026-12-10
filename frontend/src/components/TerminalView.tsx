@@ -9,6 +9,8 @@ import {
   Terminal,
   Sparkles,
   Info,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { api, wsUrl } from '../api/client';
 import type { AppSettings, TerminalLaunchRequest, ThemeMode } from '../types';
@@ -21,18 +23,54 @@ interface TerminalViewProps {
   onStatusRefresh: () => void;
 }
 
+const TERM_THEME_KEY = 'agy-terminal-theme';
+
 const LIGHT_XTERM_THEME = {
-  background: '#f8fafc',
+  background: '#ffffff',
   foreground: '#0f172a',
   cursor: '#4f46e5',
-  selectionBackground: 'rgba(99, 102, 241, 0.25)',
+  cursorAccent: '#ffffff',
+  selectionBackground: 'rgba(99, 102, 241, 0.22)',
+  black: '#0f172a',
+  red: '#dc2626',
+  green: '#15803d',
+  yellow: '#a16207',
+  blue: '#2563eb',
+  magenta: '#9333ea',
+  cyan: '#0e7490',
+  white: '#475569',
+  brightBlack: '#64748b',
+  brightRed: '#ef4444',
+  brightGreen: '#16a34a',
+  brightYellow: '#ca8a04',
+  brightBlue: '#3b82f6',
+  brightMagenta: '#a855f7',
+  brightCyan: '#0891b2',
+  brightWhite: '#1e293b',
 };
 
 const DARK_XTERM_THEME = {
   background: '#090d16',
   foreground: '#e2e8f0',
   cursor: '#818cf8',
+  cursorAccent: '#090d16',
   selectionBackground: 'rgba(99, 102, 241, 0.35)',
+  black: '#1e293b',
+  red: '#f87171',
+  green: '#4ade80',
+  yellow: '#facc15',
+  blue: '#60a5fa',
+  magenta: '#c084fc',
+  cyan: '#22d3ee',
+  white: '#e2e8f0',
+  brightBlack: '#64748b',
+  brightRed: '#fca5a5',
+  brightGreen: '#86efac',
+  brightYellow: '#fde047',
+  brightBlue: '#93c5fd',
+  brightMagenta: '#d8b4fe',
+  brightCyan: '#67e8f9',
+  brightWhite: '#f8fafc',
 };
 
 export const TerminalView: React.FC<TerminalViewProps> = ({
@@ -41,6 +79,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   launchRequest,
   onStatusRefresh,
 }) => {
+  const [termTheme, setTermTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = window.localStorage.getItem(TERM_THEME_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore
+    }
+    return theme === 'light' ? 'light' : 'dark';
+  });
   const [mode, setMode] = useState<'agy' | 'shell'>(launchRequest?.mode || 'agy');
   const [workspace, setWorkspace] = useState(
     launchRequest?.workspace || settings?.default_workspace || '/vol1'
@@ -56,12 +103,21 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   const termRef = useRef<XTerm | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Dynamically update xterm palette when user toggles theme without reconnecting PTY
+  const updateTermTheme = (next: 'dark' | 'light') => {
+    setTermTheme(next);
+    try {
+      window.localStorage.setItem(TERM_THEME_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Dynamically update xterm palette when user toggles terminal theme without reconnecting PTY
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = theme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME;
+      termRef.current.options.theme = termTheme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME;
     }
-  }, [theme]);
+  }, [termTheme]);
 
   // Sync external handoff request (e.g., "Open in Terminal" from ChatView)
   useEffect(() => {
@@ -81,7 +137,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       fontSize: isMobile ? 12 : 13.5,
       fontFamily:
         'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-      theme: theme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME,
+      theme: termTheme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME,
       scrollback: 5000,
     });
 
@@ -270,6 +326,38 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
             </span>
           </span>
 
+          <div
+            className="flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+            title="切换终端外观模式（黑色 / 白色）"
+          >
+            <button
+              type="button"
+              onClick={() => updateTermTheme('dark')}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                termTheme === 'dark'
+                  ? 'bg-slate-900 text-white shadow-2xs dark:bg-slate-700'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+              title="黑色终端外观"
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">黑色</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updateTermTheme('light')}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                termTheme === 'light'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+              title="白色终端外观"
+            >
+              <Sun className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">白色</span>
+            </button>
+          </div>
+
           <button
             onClick={() => termRef.current?.clear()}
             title="清屏"
@@ -301,7 +389,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       </div>
 
       {/* XTerm mount */}
-      <div ref={containerRef} className="min-h-0 flex-1 p-1.5 sm:p-2" />
+      <div
+        ref={containerRef}
+        className={`min-h-0 flex-1 p-1.5 transition-colors sm:p-2 ${
+          termTheme === 'dark' ? 'bg-[#090d16]' : 'bg-white'
+        }`}
+      />
 
       {/* Mobile terminal quick-key bar */}
       <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-slate-200 bg-white px-2 py-1.5 md:hidden dark:border-slate-800 dark:bg-slate-900">

@@ -17,6 +17,8 @@ import (
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/fsapi"
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/qqbot"
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/session"
+	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/telegram"
+	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/wechat"
 )
 
 type Server struct {
@@ -25,12 +27,23 @@ type Server struct {
 	agyMgr        *agy.Manager
 	sessStore     *session.Store
 	qqMgr         *qqbot.Manager
+	wechatMgr     *wechat.Manager
+	tgMgr         *telegram.Manager
 	gatewayPrefix string
 	upgrader      websocket.Upgrader
 	mux           *http.ServeMux
 }
 
-func New(cfgStore *config.Store, authMgr *auth.Manager, agyMgr *agy.Manager, sessStore *session.Store, qqMgr *qqbot.Manager, gatewayPrefix string) *Server {
+func New(
+	cfgStore *config.Store,
+	authMgr *auth.Manager,
+	agyMgr *agy.Manager,
+	sessStore *session.Store,
+	qqMgr *qqbot.Manager,
+	wechatMgr *wechat.Manager,
+	tgMgr *telegram.Manager,
+	gatewayPrefix string,
+) *Server {
 	prefix := strings.TrimRight(strings.TrimSpace(gatewayPrefix), "/")
 	s := &Server{
 		cfgStore:      cfgStore,
@@ -38,6 +51,8 @@ func New(cfgStore *config.Store, authMgr *auth.Manager, agyMgr *agy.Manager, ses
 		agyMgr:        agyMgr,
 		sessStore:     sessStore,
 		qqMgr:         qqMgr,
+		wechatMgr:     wechatMgr,
+		tgMgr:         tgMgr,
 		gatewayPrefix: prefix,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  8192,
@@ -100,6 +115,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/remote-control/restart", s.requireAuth(s.handleRemoteControlRestart))
 
 	s.registerQQBotRoutes()
+	s.registerWeChatRoutes()
+	s.registerTelegramRoutes()
 
 	s.mux.HandleFunc("GET /api/fs/browse", s.requireAuth(s.handleFSBrowse))
 
@@ -380,7 +397,9 @@ func (s *Server) handleTestProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAgyStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.agyMgr.GetStatus(r.Context()))
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("refresh")))
+	force := q == "1" || q == "true"
+	writeJSON(w, http.StatusOK, s.agyMgr.GetStatusWithRefresh(r.Context(), force))
 }
 
 func (s *Server) handleAgyModels(w http.ResponseWriter, r *http.Request) {

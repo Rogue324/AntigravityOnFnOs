@@ -13,6 +13,11 @@ import type {
   QQBotStatus,
   RemoteControlStatus,
   SessionSummary,
+  TelegramConfigPatch,
+  TelegramStatus,
+  WeChatConfigPatch,
+  WeChatQRStatus,
+  WeChatStatus,
 } from '../types';
 
 const GATEWAY_PREFIX = '/app/antigravity-cli';
@@ -93,7 +98,8 @@ export const api = {
       body: JSON.stringify({ http_proxy, https_proxy }),
     }),
 
-  agyStatus: () => request<AgyStatus>('/api/agy/status'),
+  agyStatus: (refresh = false) =>
+    request<AgyStatus>(refresh ? '/api/agy/status?refresh=1' : '/api/agy/status'),
   agyModels: () => request<{ models: ModelOption[]; error?: string }>('/api/agy/models'),
 
   remoteControlStatus: () => request<RemoteControlStatus>('/api/remote-control/status'),
@@ -134,6 +140,60 @@ export const api = {
   cancelQQBotQR: () =>
     request<QQBotQRStatus>('/api/qqbot/qr/cancel', {
       method: 'POST',
+    }),
+
+  wechatStatus: () => request<WeChatStatus>('/api/wechat/status'),
+  updateWeChatConfig: (patch: WeChatConfigPatch) =>
+    request<WeChatStatus>('/api/wechat/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  unbindWeChat: () =>
+    request<WeChatStatus>('/api/wechat/unbind', {
+      method: 'POST',
+    }),
+  restartWeChat: () =>
+    request<WeChatStatus>('/api/wechat/restart', {
+      method: 'POST',
+    }),
+  testWeChat: (text?: string) =>
+    request<{ ok: boolean }>('/api/wechat/test', {
+      method: 'POST',
+      body: JSON.stringify({ text: text ?? '' }),
+    }),
+  startWeChatQR: () =>
+    request<WeChatQRStatus>('/api/wechat/qr/start', {
+      method: 'POST',
+    }),
+  getWeChatQRStatus: () => request<WeChatQRStatus>('/api/wechat/qr/status'),
+  cancelWeChatQR: () =>
+    request<WeChatQRStatus>('/api/wechat/qr/cancel', {
+      method: 'POST',
+    }),
+
+  telegramStatus: () => request<TelegramStatus>('/api/telegram/status'),
+  updateTelegramConfig: (patch: TelegramConfigPatch) =>
+    request<TelegramStatus>('/api/telegram/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  bindTelegram: (payload: { bot_token: string; owner_user_id?: string }) =>
+    request<TelegramStatus>('/api/telegram/bind', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  unbindTelegram: () =>
+    request<TelegramStatus>('/api/telegram/unbind', {
+      method: 'POST',
+    }),
+  restartTelegram: () =>
+    request<TelegramStatus>('/api/telegram/restart', {
+      method: 'POST',
+    }),
+  testTelegram: (text?: string) =>
+    request<{ ok: boolean }>('/api/telegram/test', {
+      method: 'POST',
+      body: JSON.stringify({ text: text ?? '' }),
     }),
 
   browseFS: (path = '', hidden = false) =>

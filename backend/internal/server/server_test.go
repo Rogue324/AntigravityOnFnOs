@@ -37,7 +37,7 @@ func newTestServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatalf("qqbot.NewManager: %v", err)
 	}
-	return New(cfgStore, auth.NewManager(cfgStore), agyMgr, sessStore, qqMgr, "/app/antigravity-cli")
+	return New(cfgStore, auth.NewManager(cfgStore), agyMgr, sessStore, qqMgr, nil, nil, "/app/antigravity-cli")
 }
 
 func TestAuthSettingsAndSessionsFlow(t *testing.T) {

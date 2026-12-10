@@ -3,6 +3,7 @@ package agy
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,17 +24,24 @@ import (
 )
 
 const OfficialInstallURL = "https://antigravity.google/cli/install.sh"
+const OfficialManifestBaseURL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
 
 const defaultSystemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+const latestVersionCacheTTL = 10 * time.Minute
+
+var semverPattern = regexp.MustCompile(`v?(\d+\.\d+(?:\.\d+)?)`)
 
 type Status struct {
-	Installed     bool     `json:"installed"`
-	BinaryPath    string   `json:"binary_path"`
-	Version       string   `json:"version"`
-	Authenticated bool     `json:"authenticated"`
-	HomeDir       string   `json:"home_dir"`
-	ProxyActive   bool     `json:"proxy_active"`
-	WarmSessions  []string `json:"warm_sessions,omitempty"`
+	Installed         bool     `json:"installed"`
+	BinaryPath        string   `json:"binary_path"`
+	Version           string   `json:"version"`
+	LatestVersion     string   `json:"latest_version,omitempty"`
+	UpdateAvailable   bool     `json:"update_available"`
+	VersionCheckError string   `json:"version_check_error,omitempty"`
+	Authenticated     bool     `json:"authenticated"`
+	HomeDir           string   `json:"home_dir"`
+	ProxyActive       bool     `json:"proxy_active"`
+	WarmSessions      []string `json:"warm_sessions,omitempty"`
 }
 
 type ProxyTestResult struct {
@@ -51,6 +62,11 @@ type Manager struct {
 	permSeq      atomic.Int64
 	installMu    sync.Mutex
 	installing   bool
+
+	latestMu        sync.Mutex
+	latestVersion   string
+	latestErr       string
+	latestCheckedAt time.Time
 }
 
 func NewManager(cfgStore *config.Store) *Manager {
@@ -254,8 +270,13 @@ func (m *Manager) BuildEnv(extra ...string) []string {
 	return out
 }
 
-// GetStatus inspects agy installation, version, and local auth credential presence.
+// GetStatus inspects agy installation, version, latest release version, and local auth credential presence.
 func (m *Manager) GetStatus(ctx context.Context) Status {
+	return m.GetStatusWithRefresh(ctx, false)
+}
+
+// GetStatusWithRefresh inspects agy status and optionally bypasses the cached latest release check.
+func (m *Manager) GetStatusWithRefresh(ctx context.Context, forceRefresh bool) Status {
 	cfg := m.cfgStore.Get()
 	paths := m.cfgStore.Paths()
 	bin := m.ResolveBinary()
@@ -279,7 +300,129 @@ func (m *Manager) GetStatus(ctx context.Context) Status {
 		}
 	}
 
+	latest, checkErr := m.fetchLatestVersion(ctx, forceRefresh)
+	st.LatestVersion = latest
+	st.VersionCheckError = checkErr
+	if st.Installed && latest != "" && st.Version != "" {
+		st.UpdateAvailable = CompareVersions(st.Version, latest) < 0
+	}
+
 	return st
+}
+
+func (m *Manager) fetchLatestVersion(ctx context.Context, forceRefresh bool) (string, string) {
+	m.latestMu.Lock()
+	if !forceRefresh && !m.latestCheckedAt.IsZero() && time.Since(m.latestCheckedAt) < latestVersionCacheTTL {
+		v, e := m.latestVersion, m.latestErr
+		m.latestMu.Unlock()
+		return v, e
+	}
+	m.latestMu.Unlock()
+
+	cfg := m.cfgStore.Get()
+	platform := detectManifestPlatform()
+	manifestURL := fmt.Sprintf("%s/%s.json", OfficialManifestBaseURL, platform)
+
+	checkCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+
+	client, err := m.httpClientWithProxy(cfg.HTTPProxy, cfg.HTTPSProxy, 6*time.Second)
+	if err != nil {
+		return m.recordLatestVersion("", err.Error())
+	}
+
+	req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, manifestURL, nil)
+	if err != nil {
+		return m.recordLatestVersion("", err.Error())
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return m.recordLatestVersion("", "获取最新版本失败（请检查网络或代理）")
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return m.recordLatestVersion("", fmt.Sprintf("版本检测接口返回 HTTP %d", resp.StatusCode))
+	}
+
+	var manifest struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&manifest); err != nil {
+		return m.recordLatestVersion("", "解析版本清单失败")
+	}
+	ver := strings.TrimSpace(manifest.Version)
+	if ver == "" {
+		return m.recordLatestVersion("", "版本清单缺少 version 字段")
+	}
+	return m.recordLatestVersion(ver, "")
+}
+
+func (m *Manager) recordLatestVersion(ver, errMsg string) (string, string) {
+	m.latestMu.Lock()
+	defer m.latestMu.Unlock()
+	if ver != "" {
+		m.latestVersion = ver
+		m.latestErr = ""
+		m.latestCheckedAt = time.Now()
+		return m.latestVersion, ""
+	}
+	m.latestErr = errMsg
+	m.latestCheckedAt = time.Now().Add(-latestVersionCacheTTL + 30*time.Second)
+	return m.latestVersion, errMsg
+}
+
+func detectManifestPlatform() string {
+	osName := runtime.GOOS
+	if osName != "darwin" && osName != "linux" {
+		osName = "linux"
+	}
+	arch := runtime.GOARCH
+	if arch != "amd64" && arch != "arm64" {
+		arch = "amd64"
+	}
+	return osName + "_" + arch
+}
+
+// ExtractSemver extracts the first dotted numeric version (e.g. "1.5.28") from a raw string.
+func ExtractSemver(raw string) string {
+	m := semverPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(m) < 2 {
+		return ""
+	}
+	return m[1]
+}
+
+// CompareVersions compares two version strings numerically.
+// Returns -1 if a < b, 0 if equal (or unparseable), 1 if a > b.
+func CompareVersions(a, b string) int {
+	va := ExtractSemver(a)
+	vb := ExtractSemver(b)
+	if va == "" || vb == "" {
+		return 0
+	}
+	pa := strings.Split(va, ".")
+	pb := strings.Split(vb, ".")
+	maxLen := len(pa)
+	if len(pb) > maxLen {
+		maxLen = len(pb)
+	}
+	for i := 0; i < maxLen; i++ {
+		var na, nb int
+		if i < len(pa) {
+			na, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			nb, _ = strconv.Atoi(pb[i])
+		}
+		if na < nb {
+			return -1
+		}
+		if na > nb {
+			return 1
+		}
+	}
+	return 0
 }
 
 type ModelOption struct {
@@ -460,6 +603,18 @@ func (m *Manager) InstallOrUpgrade(ctx context.Context, onLog func(line string))
 	}
 	defer os.Remove(scriptFile)
 
+	// install.sh exits early if $HOME/.local/bin/agy already exists; move it aside with rollback on failure.
+	defaultInstalledBin := filepath.Join(paths.HomeDir, ".local", "bin", "agy")
+	backupBin := defaultInstalledBin + ".bak"
+	hadExisting := false
+	if _, statErr := os.Stat(defaultInstalledBin); statErr == nil {
+		_ = os.Remove(backupBin)
+		if renameErr := os.Rename(defaultInstalledBin, backupBin); renameErr == nil {
+			hadExisting = true
+			onLog("[info] Existing agy binary backed up for upgrade...")
+		}
+	}
+
 	onLog("[info] Running installer script...")
 	cmd := exec.CommandContext(ctx, shellBin, scriptFile)
 	cmd.Env = m.BuildEnv("INSTALL_DIR=" + paths.BinDir)
@@ -472,6 +627,9 @@ func (m *Manager) InstallOrUpgrade(ctx context.Context, onLog func(line string))
 	if err := cmd.Start(); err != nil {
 		_ = pr.Close()
 		_ = pw.Close()
+		if hadExisting {
+			_ = os.Rename(backupBin, defaultInstalledBin)
+		}
 		return err
 	}
 
@@ -491,7 +649,13 @@ func (m *Manager) InstallOrUpgrade(ctx context.Context, onLog func(line string))
 	_ = pr.Close()
 
 	if waitErr != nil {
+		if hadExisting {
+			_ = os.Rename(backupBin, defaultInstalledBin)
+		}
 		return fmt.Errorf("installer failed: %w", waitErr)
+	}
+	if hadExisting {
+		_ = os.Remove(backupBin)
 	}
 
 	// Ensure a symlink exists in ${TRIM_PKGVAR}/bin/agy if installed into ~/.local/bin or similar
@@ -505,6 +669,10 @@ func (m *Manager) InstallOrUpgrade(ctx context.Context, onLog func(line string))
 	} else {
 		onLog("[warn] Installer exited 0, but agy binary was not detected in expected paths.")
 	}
+
+	m.latestMu.Lock()
+	m.latestCheckedAt = time.Time{}
+	m.latestMu.Unlock()
 
 	return nil
 }

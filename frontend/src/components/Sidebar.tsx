@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ActiveTab, AgyStatus, SessionSummary, ThemeMode } from '../types';
+import { WeChatIcon, TelegramIcon } from './ChannelIcons';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -148,7 +149,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const isSelected = activeTab === 'chat' && sess.id === activeSessionId;
             const rawTitle = sess.title || '新对话';
             const isQQSession = sess.channel === 'qq' || rawTitle.startsWith('[QQ] ');
-            const displayTitle = isQQSession ? rawTitle.replace(/^\[QQ\]\s*/, '') || '新对话' : rawTitle;
+            const isWeChatSession = sess.channel === 'wechat' || rawTitle.startsWith('[微信] ');
+            const isTelegramSession = sess.channel === 'telegram' || rawTitle.startsWith('[TG] ');
+            const displayTitle = isQQSession
+              ? rawTitle.replace(/^\[QQ\]\s*/, '') || '新对话'
+              : isWeChatSession
+                ? rawTitle.replace(/^\[微信\]\s*/, '') || '新对话'
+                : isTelegramSession
+                  ? rawTitle.replace(/^\[TG\]\s*/, '') || '新对话'
+                  : rawTitle;
             return (
               <div
                 key={sess.id}
@@ -167,6 +176,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {isQQSession && (
                       <span title="QQ 机器人会话" className="shrink-0">
                         <QQPenguinIcon className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                    {isWeChatSession && (
+                      <span title="微信通道会话" className="shrink-0">
+                        <WeChatIcon className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                    {isTelegramSession && (
+                      <span title="Telegram 通道会话" className="shrink-0">
+                        <TelegramIcon className="h-3.5 w-3.5" />
                       </span>
                     )}
                     <div className="truncate font-medium">{displayTitle}</div>

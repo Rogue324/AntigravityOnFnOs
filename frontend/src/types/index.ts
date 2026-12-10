@@ -101,10 +101,104 @@ export interface QQBotConfigPatch {
   allowed_groups?: string[];
 }
 
+export interface WeChatPublicConfig {
+  configured: boolean;
+  enabled: boolean;
+  account_id: string;
+  account_id_masked: string;
+  base_url?: string;
+  owner_user_id?: string;
+  workspace?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  restrict_to_owner: boolean;
+  allowed_users: string[];
+  created_at?: string;
+  connected_at?: string;
+}
+
+export interface WeChatQRStatus {
+  attempt_id: string;
+  status: 'starting' | 'pending' | 'scanned' | 'connecting' | 'connected' | 'expired' | 'failed' | 'cancelled';
+  verification_url?: string;
+  error?: string;
+  poll_interval_ms: number;
+}
+
+export interface WeChatStatus {
+  config: WeChatPublicConfig;
+  connection_state: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+  connected: boolean;
+  last_connected_at?: string;
+  last_error?: string;
+  can_send_test: boolean;
+  qr?: WeChatQRStatus;
+  logs: string[];
+}
+
+export interface WeChatConfigPatch {
+  enabled?: boolean;
+  owner_user_id?: string;
+  workspace?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  restrict_to_owner?: boolean;
+  allowed_users?: string[];
+}
+
+export interface TelegramPublicConfig {
+  configured: boolean;
+  enabled: boolean;
+  bot_id?: number;
+  bot_username?: string;
+  token_masked?: string;
+  owner_user_id?: string;
+  workspace?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  allow_private: boolean;
+  allow_group: boolean;
+  restrict_to_owner: boolean;
+  allowed_users: string[];
+  allowed_chats: string[];
+  created_at?: string;
+  connected_at?: string;
+}
+
+export interface TelegramStatus {
+  config: TelegramPublicConfig;
+  connection_state: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+  connected: boolean;
+  last_connected_at?: string;
+  last_error?: string;
+  can_send_test: boolean;
+  logs: string[];
+}
+
+export interface TelegramConfigPatch {
+  enabled?: boolean;
+  owner_user_id?: string;
+  workspace?: string;
+  model?: string;
+  effort?: string;
+  permission_mode?: string;
+  allow_private?: boolean;
+  allow_group?: boolean;
+  restrict_to_owner?: boolean;
+  allowed_users?: string[];
+  allowed_chats?: string[];
+}
+
 export interface AgyStatus {
   installed: boolean;
   binary_path: string;
   version: string;
+  latest_version?: string;
+  update_available?: boolean;
+  version_check_error?: string;
   authenticated: boolean;
   home_dir: string;
   proxy_active: boolean;

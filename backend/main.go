@@ -18,6 +18,8 @@ import (
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/qqbot"
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/server"
 	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/session"
+	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/telegram"
+	"github.com/Rogue324/AntigravityOnFnOs/backend/internal/wechat"
 )
 
 func main() {
@@ -59,7 +61,17 @@ func main() {
 		log.Fatalf("failed to initialize qqbot manager: %v", err)
 	}
 	qqMgr.StartBackground()
-	srv := server.New(cfgStore, authMgr, agyMgr, sessStore, qqMgr, *gatewayPrefix)
+	wechatMgr, err := wechat.NewManager(cfgStore, agyMgr, sessStore)
+	if err != nil {
+		log.Fatalf("failed to initialize wechat manager: %v", err)
+	}
+	wechatMgr.StartBackground()
+	tgMgr, err := telegram.NewManager(cfgStore, agyMgr, sessStore)
+	if err != nil {
+		log.Fatalf("failed to initialize telegram manager: %v", err)
+	}
+	tgMgr.StartBackground()
+	srv := server.New(cfgStore, authMgr, agyMgr, sessStore, qqMgr, wechatMgr, tgMgr, *gatewayPrefix)
 
 	httpServer := &http.Server{
 		Handler:           srv,
@@ -105,6 +117,8 @@ func main() {
 
 	log.Println("Shutting down Antigravity for fnOS...")
 	qqMgr.Close()
+	wechatMgr.Close()
+	tgMgr.Close()
 	agyMgr.CloseAll()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

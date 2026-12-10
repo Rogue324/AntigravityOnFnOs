@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  MessageSquare,
   QrCode,
   KeyRound,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
 import { api } from '../api/client';
 import type { ModelOption, QQBotQRStatus, QQBotStatus } from '../types';
 import { DirPickerModal } from './DirPickerModal';
+import { QQIcon } from './ChannelIcons';
 
 interface QQBotSettingsCardProps {
   models: ModelOption[];
@@ -343,8 +343,8 @@ export const QQBotSettingsCard: React.FC<QQBotSettingsCardProps> = ({
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/70">
       {/* Header */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <MessageSquare className="h-4 w-4 text-sky-500 dark:text-sky-400" />
+        <div className="flex items-center gap-2.5">
+          <QQIcon className="h-7 w-7 shrink-0" />
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             QQ 机器人接入（私聊 / 群聊 @）
           </h2>

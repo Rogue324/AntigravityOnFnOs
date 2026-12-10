@@ -14,7 +14,6 @@ import {
   Radio,
   ExternalLink,
   RotateCw,
-  MessageSquare,
   Share2,
   ArrowLeft,
 } from 'lucide-react';
@@ -27,12 +26,17 @@ import type {
   ProxyTestResult,
   QQBotStatus,
   RemoteControlStatus,
+  TelegramStatus,
+  WeChatStatus,
 } from '../types';
 import { DirPickerModal } from './DirPickerModal';
 import { QQBotSettingsCard } from './QQBotSettingsCard';
+import { WeChatSettingsCard } from './WeChatSettingsCard';
+import { TelegramSettingsCard } from './TelegramSettingsCard';
+import { QQIcon, WeChatIcon, TelegramIcon } from './ChannelIcons';
 
 type SettingsTabId = 'cli' | 'remote' | 'channels' | 'proxy' | 'chat' | 'security';
-type RemoteChannelId = 'qqbot';
+type RemoteChannelId = 'qqbot' | 'wechat' | 'telegram';
 
 interface SettingsViewProps {
   settings: AppSettings | null;
@@ -54,6 +58,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [activeTab, setActiveTab] = useState<SettingsTabId>('cli');
   const [activeChannel, setActiveChannel] = useState<RemoteChannelId | null>(null);
   const [qqStatus, setQqStatus] = useState<QQBotStatus | null>(null);
+  const [wechatStatus, setWechatStatus] = useState<WeChatStatus | null>(null);
+  const [tgStatus, setTgStatus] = useState<TelegramStatus | null>(null);
+  const [checkingVersion, setCheckingVersion] = useState(false);
 
   const [form, setForm] = useState({
     http_proxy: '',
@@ -98,18 +105,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const fetchQqStatus = async () => {
-    try {
-      const st = await api.qqBotStatus();
-      setQqStatus(st);
-    } catch {
-      // ignore
-    }
+  const fetchChannelStatuses = async () => {
+    await Promise.allSettled([
+      api.qqBotStatus().then(setQqStatus),
+      api.wechatStatus().then(setWechatStatus),
+      api.telegramStatus().then(setTgStatus),
+    ]);
   };
 
   useEffect(() => {
     fetchRcStatus();
-    fetchQqStatus();
+    fetchChannelStatuses();
   }, []);
 
   useEffect(() => {
@@ -230,11 +236,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRefreshStatus = async () => {
+    setCheckingVersion(true);
     try {
-      const st = await api.agyStatus();
+      const st = await api.agyStatus(true);
       onAgyStatusUpdated(st);
     } catch {
       // ignore
+    } finally {
+      setCheckingVersion(false);
     }
   };
 
@@ -311,7 +320,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       desc: '连接第三方消息通道，即可远程指挥飞牛 NAS 上的 Antigravity 执行任务。',
       icon: <Share2 className="h-4 w-4" />,
       iconColor: 'text-sky-500 dark:text-sky-400',
-      dotColor: qqStatus?.connected ? 'bg-emerald-500' : undefined,
+      dotColor:
+        qqStatus?.connected || wechatStatus?.connected || tgStatus?.connected
+          ? 'bg-emerald-500'
+          : undefined,
     },
     {
       id: 'proxy',
@@ -344,23 +356,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setActiveTab(id);
     setActiveChannel(null);
     if (id === 'channels') {
-      fetchQqStatus();
+      fetchChannelStatuses();
     } else if (id === 'remote') {
       fetchRcStatus();
     }
   };
 
-  const qqConfigured = Boolean(qqStatus?.config?.configured);
-  const qqConnected = Boolean(qqStatus?.connected);
-  const qqBadgeText = qqConnected
-    ? '在线'
-    : qqStatus?.connection_state === 'connecting' || qqStatus?.connection_state === 'reconnecting'
-      ? '连接中'
-      : qqConfigured
-        ? qqStatus?.config?.enabled
-          ? '未连接'
-          : '已暂停'
-        : '';
+  const formatChannelBadge = (st: {
+    connected?: boolean;
+    connection_state?: string;
+    config?: { configured?: boolean; enabled?: boolean };
+  } | null) => {
+    if (!st) return { configured: false, connected: false, text: '' };
+    const configured = Boolean(st.config?.configured);
+    const connected = Boolean(st.connected);
+    const text = connected
+      ? '在线'
+      : st.connection_state === 'connecting' || st.connection_state === 'reconnecting'
+        ? '连接中'
+        : configured
+          ? st.config?.enabled
+            ? '未连接'
+            : '已暂停'
+          : '';
+    return { configured, connected, text };
+  };
+
+  const qqInfo = formatChannelBadge(qqStatus);
+  const wechatInfo = formatChannelBadge(wechatStatus);
+  const tgInfo = formatChannelBadge(tgStatus);
 
   return (
     <div className="flex h-full flex-col bg-slate-50 md:flex-row dark:bg-slate-950">
@@ -512,33 +536,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-2">
                   <Download className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Antigravity CLI (`agy`) 状态与安装
+                    Antigravity CLI (`agy`) 状态与版本
                   </h3>
                 </div>
                 <button
                   type="button"
+                  disabled={checkingVersion}
                   onClick={handleRefreshStatus}
-                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:bg-slate-800"
+                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-transparent dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  <RefreshCw className="h-3 w-3" />
-                  <span>刷新检测</span>
+                  <RefreshCw className={`h-3 w-3 ${checkingVersion ? 'animate-spin' : ''}`} />
+                  <span>{checkingVersion ? '检测中...' : '刷新检测'}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950/70">
                 <div>
-                  <div className="text-slate-500">安装状态</div>
-                  <div className="mt-1 flex items-center gap-1.5 font-medium">
+                  <div className="text-slate-500">当前已安装版本</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium">
                     {agyStatus?.installed ? (
                       <>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-                        <span className="text-emerald-700 dark:text-emerald-300">已安装</span>
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500 dark:text-emerald-400" />
+                        <span className="font-mono text-slate-900 dark:text-slate-100">
+                          {agyStatus.version || '已安装（版本未知）'}
+                        </span>
+                        {agyStatus.latest_version && !agyStatus.update_available && (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                            已是最新
+                          </span>
+                        )}
                       </>
                     ) : (
                       <>
-                        <AlertCircle className="h-4 w-4 text-amber-500 dark:text-amber-400" />
-                        <span className="text-amber-700 dark:text-amber-300">未检测到 agy</span>
+                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+                        <span className="text-amber-700 dark:text-amber-300">未安装</span>
                       </>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-slate-500">官方最新版本</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium">
+                    {agyStatus?.latest_version ? (
+                      <>
+                        <span className="font-mono text-slate-900 dark:text-slate-100">
+                          v{agyStatus.latest_version}
+                        </span>
+                        {agyStatus.installed && agyStatus.update_available && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                            有新版本
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-slate-400">
+                        {agyStatus?.version_check_error || '暂未获取到版本信息'}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -563,11 +617,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="sm:col-span-2">
-                  <div className="text-slate-500">可执行文件路径 / 版本</div>
+                <div>
+                  <div className="text-slate-500">可执行文件路径</div>
                   <div className="mt-1 break-all font-mono text-slate-700 dark:text-slate-300">
-                    {agyStatus?.binary_path || '—'}{' '}
-                    {agyStatus?.version ? `(${agyStatus.version})` : ''}
+                    {agyStatus?.binary_path || '—'}
                   </div>
                 </div>
 
@@ -580,25 +633,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <button
-                  type="button"
-                  onClick={handleInstallAgy}
-                  disabled={installing}
-                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
-                >
-                  {installing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Download className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {installing
-                      ? '正在安装 / 升级...'
-                      : agyStatus?.installed
-                        ? '升级 agy'
-                        : '一键安装 agy'}
-                  </span>
-                </button>
+                {(!agyStatus?.installed || agyStatus?.update_available) && (
+                  <button
+                    type="button"
+                    onClick={handleInstallAgy}
+                    disabled={installing}
+                    className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {installing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {installing
+                        ? '正在安装 / 升级...'
+                        : agyStatus?.installed
+                          ? `升级 agy (v${agyStatus.latest_version})`
+                          : '一键安装 agy'}
+                    </span>
+                  </button>
+                )}
 
                 <div className="flex flex-1 items-center gap-2">
                   <input
@@ -777,76 +832,124 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </section>
           )}
 
-          {/* 3. 远程通道 (Channel Cards Grid -> Drill-down into QQBotSettingsCard) */}
+          {/* 3. 远程通道 (Channel Cards Grid -> Drill-down into QQ / WeChat / Telegram) */}
           {activeTab === 'channels' &&
-            (activeChannel === 'qqbot' ? (
+            (activeChannel ? (
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setActiveChannel(null);
-                      fetchQqStatus();
+                      fetchChannelStatuses();
                     }}
                     className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:border-indigo-400 hover:text-indigo-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span>返回远程通道</span>
                   </button>
-                  <span className="text-xs text-slate-400">远程通道 / QQ 机器人</span>
+                  <span className="text-xs text-slate-400">
+                    远程通道 /{' '}
+                    {activeChannel === 'qqbot'
+                      ? 'QQ 机器人'
+                      : activeChannel === 'wechat'
+                        ? '微信'
+                        : 'Telegram'}
+                  </span>
                 </div>
 
-                <QQBotSettingsCard
-                  models={models}
-                  defaultWorkspace={form.default_workspace}
-                />
+                {activeChannel === 'qqbot' && (
+                  <QQBotSettingsCard
+                    models={models}
+                    defaultWorkspace={form.default_workspace}
+                  />
+                )}
+                {activeChannel === 'wechat' && (
+                  <WeChatSettingsCard
+                    models={models}
+                    defaultWorkspace={form.default_workspace}
+                  />
+                )}
+                {activeChannel === 'telegram' && (
+                  <TelegramSettingsCard
+                    models={models}
+                    defaultWorkspace={form.default_workspace}
+                  />
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                {/* QQ Bot Channel Card */}
-                <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-sky-300/80 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-sky-500/40">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 ring-1 ring-sky-200/70 dark:bg-sky-500/15 dark:text-sky-400 dark:ring-sky-500/30">
-                        <MessageSquare className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                            QQ 机器人
-                          </span>
-                          {qqBadgeText && (
-                            <span
-                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                qqConnected
-                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
-                            >
-                              {qqBadgeText}
+                {[
+                  {
+                    id: 'qqbot' as RemoteChannelId,
+                    name: 'QQ 机器人',
+                    desc: 'QQ 聊天窗口直接下达指令，随时查看执行进度，支持私聊、群聊 @、附件传输与 QQ 端权限审批。',
+                    icon: <QQIcon className="h-9 w-9 shrink-0" />,
+                    info: qqInfo,
+                    hoverBorder: 'hover:border-sky-300/80 dark:hover:border-sky-500/40',
+                  },
+                  {
+                    id: 'wechat' as RemoteChannelId,
+                    name: '微信',
+                    desc: '微信扫码一键绑定 iLink 通道，在微信里直接下发指令、发送图片/文件并实时接收执行结果。',
+                    icon: <WeChatIcon className="h-9 w-9 shrink-0" />,
+                    info: wechatInfo,
+                    hoverBorder: 'hover:border-emerald-300/80 dark:hover:border-emerald-500/40',
+                  },
+                  {
+                    id: 'telegram' as RemoteChannelId,
+                    name: 'Telegram',
+                    desc: '填写 @BotFather 凭据即可接入，支持私聊、群聊 @、附件分析与内联按钮一键审批权限。',
+                    icon: <TelegramIcon className="h-9 w-9 shrink-0" />,
+                    info: tgInfo,
+                    hoverBorder: 'hover:border-sky-300/80 dark:hover:border-sky-500/40',
+                  },
+                ].map((ch) => (
+                  <div
+                    key={ch.id}
+                    className={`flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition dark:border-slate-800 dark:bg-slate-900/70 ${ch.hoverBorder}`}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {ch.icon}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                              {ch.name}
                             </span>
-                          )}
+                            {ch.info.text && (
+                              <span
+                                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  ch.info.connected
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {ch.info.text}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveChannel(ch.id)}
+                        className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
+                          ch.info.configured
+                            ? 'border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
+                            : 'bg-slate-900 text-white hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200'
+                        }`}
+                      >
+                        {ch.info.configured ? '配置' : '连接'}
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setActiveChannel('qqbot')}
-                      className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-                        qqConfigured
-                          ? 'border border-slate-300 bg-slate-50 text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700'
-                          : 'bg-slate-900 text-white hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200'
-                      }`}
-                    >
-                      {qqConfigured ? '配置' : '连接'}
-                    </button>
+                    <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                      {ch.desc}
+                    </p>
                   </div>
-
-                  <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    QQ 聊天窗口直接下达指令，随时查看执行进度，支持私聊、群聊 @、附件传输与 QQ 端权限审批。
-                  </p>
-                </div>
+                ))}
               </div>
             ))}
 
