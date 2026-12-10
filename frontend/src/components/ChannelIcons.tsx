@@ -4,34 +4,13 @@ interface IconProps {
   className?: string;
 }
 
-/** QQ Penguin brand icon */
+/** Official QQ Penguin icon from im.qq.com */
 export const QQIcon: React.FC<IconProps> = ({ className = 'h-6 w-6' }) => (
-  <svg viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
-    <rect width="48" height="48" rx="12" fill="#EBF6FF" />
-    {/* Penguin body */}
-    <path
-      d="M24 9C17.6 9 13.5 13.8 13.5 20.5C13.5 21.6 13.6 22.6 13.8 23.5C11.4 25.8 10 29.2 10.6 31.3C11.1 32.8 12.6 31.6 14 29.9C14.7 32.1 16 34 17.7 35.3C15.9 36.1 14.8 37.3 15.1 38.4C15.5 39.8 19.2 39.7 22.8 38.5C23.2 38.6 23.6 38.6 24 38.6C24.4 38.6 24.8 38.6 25.2 38.5C28.8 39.7 32.5 39.8 32.9 38.4C33.2 37.3 32.1 36.1 30.3 35.3C32 34 33.3 32.1 34 29.9C35.4 31.6 36.9 32.8 37.4 31.3C38 29.2 36.6 25.8 34.2 23.5C34.4 22.6 34.5 21.6 34.5 20.5C34.5 13.8 30.4 9 24 9Z"
-      fill="#1F2937"
-    />
-    {/* White belly */}
-    <ellipse cx="24" cy="29.5" rx="7.2" ry="6.8" fill="#FFFFFF" />
-    {/* Eyes */}
-    <ellipse cx="20.4" cy="18.2" rx="1.8" ry="2.4" fill="#FFFFFF" />
-    <ellipse cx="27.6" cy="18.2" rx="1.8" ry="2.4" fill="#FFFFFF" />
-    <circle cx="20.8" cy="18.5" r="0.9" fill="#111827" />
-    <circle cx="27.2" cy="18.5" r="0.9" fill="#111827" />
-    {/* Beak */}
-    <ellipse cx="24" cy="22.1" rx="4.2" ry="1.8" fill="#F59E0B" />
-    {/* Red scarf */}
-    <path
-      d="M15.4 23.8C17.8 25.4 20.8 26.2 24 26.2C27.2 26.2 30.2 25.4 32.6 23.8L31.9 26.6C29.5 27.9 26.8 28.6 24 28.6C21.2 28.6 18.5 27.9 16.1 26.6L15.4 23.8Z"
-      fill="#EF4444"
-    />
-    <path d="M18.2 26.8L17.2 31.5L20.5 31.9L21.1 27.6L18.2 26.8Z" fill="#DC2626" />
-    {/* Feet */}
-    <ellipse cx="18.8" cy="37.6" rx="3.8" ry="1.5" fill="#F59E0B" />
-    <ellipse cx="29.2" cy="37.6" rx="3.8" ry="1.5" fill="#F59E0B" />
-  </svg>
+  <span
+    className={`inline-flex items-center justify-center overflow-hidden rounded-xl bg-white p-1 ring-1 ring-slate-200/80 dark:ring-slate-700/80 ${className}`}
+  >
+    <img src="./qq-icon.png" alt="QQ" className="h-full w-full object-contain" />
+  </span>
 );
 
 /** WeChat twin-bubbles brand icon */

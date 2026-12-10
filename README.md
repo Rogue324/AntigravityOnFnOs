@@ -58,3 +58,7 @@ bash scripts/build.sh all
 3. 打开桌面图标（默认端口 `18765`），设置访问密码。
 4. 前往「设置中心」配置网络代理（如需）并点击**一键安装 `agy`**。
 5. 切换到「内置 Web 终端」完成首次 `agy` 交互式登录，随后即可在「Web Chat」与「Web 终端」之间无缝切换使用。
+
+## 致谢与参考
+
+- 本项目的远程消息通道（QQ 机器人、微信 iLink 扫码直连、Telegram 机器人）接入协议与交互设计参考了开源项目 [xmanrui/dsh-im](https://github.com/xmanrui/dsh-im)，特此致谢。
