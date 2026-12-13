@@ -230,6 +230,11 @@ func (m *Manager) BuildEnv(extra ...string) []string {
 	envMap["TERM"] = "xterm-256color"
 	envMap["COLORTERM"] = "truecolor"
 	envMap["LANG"] = "C.UTF-8"
+	// Keep OAuth tokens in file storage under the isolated HOME so headless fnOS
+	// daemons without a desktop D-Bus keyring share credentials reliably between
+	// Web Terminal login and `agy acp`.
+	envMap["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+	envMap["AGY_ACP_FORCE_FILE_STORAGE"] = "1"
 
 	// Inject proxy settings cleanly
 	if cfg.HTTPProxy != "" {
@@ -286,7 +291,7 @@ func (m *Manager) GetStatusWithRefresh(ctx context.Context, forceRefresh bool) S
 		BinaryPath:    bin,
 		HomeDir:       paths.HomeDir,
 		ProxyActive:   cfg.HTTPProxy != "" || cfg.HTTPSProxy != "",
-		Authenticated: m.hasCredentials(paths.HomeDir),
+		Authenticated: m.checkAuthenticated(ctx, bin, paths.HomeDir),
 		WarmSessions:  m.acpPool.activeSessionIDs(),
 	}
 
@@ -477,50 +482,60 @@ func (m *Manager) ListModels(ctx context.Context) ([]ModelOption, error) {
 	return models, nil
 }
 
-func (m *Manager) hasCredentials(homeDir string) bool {
-	// Check known agy / Gemini / XDG state directories for any persisted auth/config files
-	checkDirs := []string{
-		filepath.Join(homeDir, ".gemini", "antigravity-cli"),
-		filepath.Join(homeDir, ".gemini"),
-		filepath.Join(homeDir, ".config", "antigravity"),
-		filepath.Join(homeDir, ".config", "antigravity-cli"),
-		filepath.Join(homeDir, ".config", "agy"),
-		filepath.Join(homeDir, ".config", "google-antigravity"),
-		filepath.Join(homeDir, ".local", "share", "antigravity"),
-		filepath.Join(homeDir, ".local", "share", "antigravity-cli"),
-		filepath.Join(homeDir, ".local", "share", "agy"),
-		filepath.Join(homeDir, ".antigravity"),
-		filepath.Join(homeDir, ".agy"),
-	}
-	for _, dir := range checkDirs {
-		if dirHasNonEmptyFile(dir, 3) {
+func (m *Manager) checkAuthenticated(ctx context.Context, bin, homeDir string) bool {
+	if bin != "" {
+		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(checkCtx, bin, "login", "--status")
+		cmd.Env = m.BuildEnv("NO_COLOR=1")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
 			return true
 		}
+		// If the CLI supports `agy login --status`, exit code 1 means not signed in.
+		// Older agy versions (< 1.5.28) return an unknown command/flag error, in which
+		// case we fall back to inspecting known credential files.
+		if checkCtx.Err() == nil {
+			lower := strings.ToLower(string(out))
+			unsupported := strings.Contains(lower, "unknown command") ||
+				strings.Contains(lower, "unknown flag") ||
+				strings.Contains(lower, "unrecognized") ||
+				strings.Contains(lower, "invalid option") ||
+				strings.Contains(lower, "flag provided but not defined")
+			if !unsupported {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+					return false
+				}
+			}
+		}
 	}
-	return false
+	return m.hasCredentialFiles(homeDir)
 }
 
-func dirHasNonEmptyFile(root string, maxDepth int) bool {
-	if maxDepth < 0 {
-		return false
+func (m *Manager) hasCredentialFiles(homeDir string) bool {
+	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" ||
+		strings.TrimSpace(os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")) != "" {
+		return true
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return false
+
+	// Only treat actual OAuth / credential token files as authenticated; do not
+	// match generic config/state files like settings.json or installation_id.
+	tokenFiles := []string{
+		filepath.Join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+		filepath.Join(homeDir, ".gemini", "antigravity-cli", "acp_token.json"),
+		filepath.Join(homeDir, ".gemini", "antigravity-cli", "oauth_creds.json"),
+		filepath.Join(homeDir, ".gemini", "antigravity-cli", "credentials.json"),
+		filepath.Join(homeDir, ".gemini", "oauth_creds.json"),
+		filepath.Join(homeDir, ".gemini", "google_accounts.json"),
+		filepath.Join(homeDir, ".config", "antigravity", "antigravity-oauth-token"),
+		filepath.Join(homeDir, ".config", "antigravity", "oauth_creds.json"),
+		filepath.Join(homeDir, ".config", "antigravity-cli", "antigravity-oauth-token"),
+		filepath.Join(homeDir, ".local", "share", "antigravity", "antigravity-oauth-token"),
+		filepath.Join(homeDir, ".local", "share", "antigravity-cli", "antigravity-oauth-token"),
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if name == "log" || name == "logs" || name == "cache" || name == "tmp" {
-			continue
-		}
-		full := filepath.Join(root, name)
-		if e.IsDir() {
-			if dirHasNonEmptyFile(full, maxDepth-1) {
-				return true
-			}
-			continue
-		}
-		if info, err := e.Info(); err == nil && info.Size() > 0 {
+	for _, f := range tokenFiles {
+		if info, err := os.Stat(f); err == nil && !info.IsDir() && info.Size() > 0 {
 			return true
 		}
 	}

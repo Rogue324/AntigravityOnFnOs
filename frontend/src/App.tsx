@@ -194,6 +194,16 @@ export default function App() {
     setMobileMenuOpen(false);
   };
 
+  const handleOpenLoginTerminal = () => {
+    setTermLaunch({
+      mode: 'login',
+      workspace: settings?.default_workspace,
+      nonce: Date.now(),
+    });
+    setActiveTab('terminal');
+    setMobileMenuOpen(false);
+  };
+
   const handleLogout = async () => {
     try {
       await api.logout();
@@ -315,7 +325,7 @@ export default function App() {
             onCreateSession={handleNewSession}
             onOpenInTerminal={handleOpenInTerminal}
             onGoToSettings={() => setActiveTab('settings')}
-            onGoToTerminal={() => setActiveTab('terminal')}
+            onGoToTerminal={handleOpenLoginTerminal}
           />
         )}
 
@@ -346,7 +356,7 @@ export default function App() {
               setAgyStatus(st);
               if (st.installed) refreshModels();
             }}
-            onGoToTerminal={() => setActiveTab('terminal')}
+            onGoToTerminal={handleOpenLoginTerminal}
           />
         )}
       </main>

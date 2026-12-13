@@ -335,7 +335,7 @@ export interface ChatSSEEvent {
 }
 
 export interface TerminalLaunchRequest {
-  mode: 'agy' | 'shell';
+  mode: 'agy' | 'shell' | 'login';
   workspace?: string;
   conversationId?: string;
   nonce: number;

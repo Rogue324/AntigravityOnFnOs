@@ -1074,6 +1074,9 @@ func (w *acpWorker) ensureACPSession(ctx context.Context, req ChatRequest, turn 
 		"mcpServers": []any{},
 	})
 	if err != nil {
+		if isACPAuthError(err) {
+			return formatACPAuthError(err)
+		}
 		return fmt.Errorf("ACP session/new 失败: %w", err)
 	}
 
@@ -1089,6 +1092,27 @@ func (w *acpWorker) ensureACPSession(ctx context.Context, req ChatRequest, turn 
 	turn.res.ConversationID = w.acpSessionID
 	turn.emitSafe(ChatEvent{Type: "meta", ConversationID: w.acpSessionID})
 	return nil
+}
+
+func isACPAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *rpcError
+	if errors.As(err, &re) {
+		if re.Code == -32000 || strings.Contains(strings.ToLower(re.Message), "authentication required") {
+			return true
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "authentication required") || strings.Contains(lower, "acp error (-32000)")
+}
+
+func formatACPAuthError(err error) error {
+	return fmt.Errorf(
+		"Antigravity CLI 尚未登录或登录凭据已失效（%w）。\n请点击下方按钮前往「内置 Web 终端」完成 Google 账号登录（支持无浏览器复制授权码）；若此前仅在系统 SSH 中登录过，请注意本应用使用独立隔离 HOME 目录，需在内置终端中重新登录一次。",
+		err,
+	)
 }
 
 func (w *acpWorker) parseSessionMetadata(raw json.RawMessage) {
@@ -1283,6 +1307,10 @@ func (m *Manager) runACPTurn(
 	}
 
 	if promptErr != nil {
+		if isACPAuthError(promptErr) {
+			promptErr = formatACPAuthError(promptErr)
+			w.Close()
+		}
 		errText := promptErr.Error()
 		if res.Message.Error == "" {
 			res.Message.Error = errText

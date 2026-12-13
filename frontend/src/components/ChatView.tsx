@@ -864,8 +864,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     ) : null}
 
                     {msg.error && (
-                      <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-                        {msg.error}
+                      <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                        <div className="font-mono whitespace-pre-wrap">{msg.error}</div>
+                        {(msg.error.includes('Authentication required') ||
+                          msg.error.includes('-32000') ||
+                          msg.error.includes('尚未登录')) && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={onGoToTerminal}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
+                            >
+                              <Terminal className="h-3.5 w-3.5" />
+                              <span>前往内置终端登录</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 

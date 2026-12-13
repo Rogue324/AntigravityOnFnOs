@@ -15,7 +15,7 @@ import (
 )
 
 type PTYOptions struct {
-	Mode           string // agy | shell
+	Mode           string // agy | shell | login
 	Workspace      string
 	ConversationID string
 	Cols           uint16
@@ -29,7 +29,7 @@ type wsControlMsg struct {
 	Rows uint16 `json:"rows,omitempty"`
 }
 
-// ServePTY attaches a WebSocket connection to an interactive PTY running agy or bash.
+// ServePTY attaches a WebSocket connection to an interactive PTY running agy, login flow, or bash.
 func (m *Manager) ServePTY(conn *websocket.Conn, opts PTYOptions) error {
 	cfg := m.cfgStore.Get()
 	cwd := opts.Workspace
@@ -42,9 +42,36 @@ func (m *Manager) ServePTY(conn *websocket.Conn, opts PTYOptions) error {
 
 	shellBin := m.ResolveShell()
 	var cmd *exec.Cmd
-	if opts.Mode == "shell" {
+	switch opts.Mode {
+	case "shell":
 		cmd = exec.Command(shellBin, "-l")
-	} else {
+	case "login":
+		bin := m.ResolveBinary()
+		if bin != "" {
+			loginScript := `
+printf '\033[1;36m[Antigravity for fnOS]\033[0m 正在启动无浏览器 OAuth 登录流程...\n'
+printf '请点击或复制下方 Google 授权链接到浏览器打开，完成登录后将授权码粘贴回此处并按回车。\n\n'
+if "$1" login --help >/dev/null 2>&1; then
+  "$1" login --no-browser
+  rc=$?
+elif "$1" acp --help 2>&1 | grep -q -- '--login'; then
+  "$1" acp --login
+  rc=$?
+else
+  exec "$1"
+fi
+if [ "$rc" -eq 0 ]; then
+  printf '\n\033[1;32m[Antigravity for fnOS] 登录成功！现在可以切回「Web 对话」开始使用。\033[0m\n'
+else
+  printf '\n\033[1;33m[Antigravity for fnOS] 登录未完成（退出码 %s）。可点击右上角「重连」重试，或切换至「TUI」模式手动登录。\033[0m\n' "$rc"
+fi
+`
+			cmd = exec.Command(shellBin, "-c", loginScript, "_", bin)
+		} else {
+			banner := fmt.Sprintf(`printf "\033[1;33m[Antigravity for fnOS]\033[0m 未检测到 agy，可前往「设置中心」一键安装，或直接在此运行：\n  curl -fsSL https://antigravity.google/cli/install.sh | bash\n\n"; exec %q`, shellBin)
+			cmd = exec.Command(shellBin, "-c", banner)
+		}
+	default:
 		bin := m.ResolveBinary()
 		if bin != "" {
 			args := []string{}

@@ -9,6 +9,7 @@ import {
   Terminal,
   Sparkles,
   Info,
+  LogIn,
 } from 'lucide-react';
 import { api, wsUrl } from '../api/client';
 import type { AppSettings, TerminalLaunchRequest, ThemeMode } from '../types';
@@ -75,7 +76,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   launchRequest,
   onStatusRefresh,
 }) => {
-  const [mode, setMode] = useState<'agy' | 'shell'>(launchRequest?.mode || 'agy');
+  const [mode, setMode] = useState<'agy' | 'shell' | 'login'>(launchRequest?.mode || 'agy');
   const [workspace, setWorkspace] = useState(
     launchRequest?.workspace || settings?.default_workspace || '/vol1'
   );
@@ -172,7 +173,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         ws.onclose = () => {
           if (disposed) return;
           setConnState('disconnected');
-          term.writeln('\r\n\x1b[33m[终端连接已关闭，点击右上角「重连」可重新启动]\x1b[0m');
+          term.writeln(
+            mode === 'login'
+              ? '\r\n\x1b[32m[登录流程已结束；如已完成授权，可直接切回「Web 对话」开始使用]\x1b[0m'
+              : '\r\n\x1b[33m[终端连接已关闭，点击右上角「重连」可重新启动]\x1b[0m'
+          );
           onStatusRefresh();
         };
 
@@ -245,6 +250,22 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>TUI</span>
+          </button>
+          <button
+            onClick={() => {
+              setConversationId('');
+              setMode('login');
+              setReconnectNonce((n) => n + 1);
+            }}
+            title="启动无浏览器 OAuth 登录流程（agy login --no-browser）"
+            className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium transition sm:gap-1.5 sm:px-2.5 ${
+              mode === 'login'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+            }`}
+          >
+            <LogIn className="h-3.5 w-3.5" />
+            <span>登录</span>
           </button>
           <button
             onClick={() => {
